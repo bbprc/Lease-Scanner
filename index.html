@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Lease Scanner</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <script src="https://unpkg.com/react@18/umd/react.development.js" crossorigin></script>
+    <script src="https://unpkg.com/react-dom@18/umd/react-dom.development.js" crossorigin></script>
+    <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+    <style>
+      :root { --pad: 12px; --bg: #f7f7f9; --fg: #222; --muted:#666; }
+      body { font-family: system-ui, -apple-system, Segoe UI, Roboto, Inter, Arial, sans-serif;
+             color: var(--fg); max-width: 900px; margin: 40px auto; padding: 0 16px; }
+      input, button { padding: 10px 12px; border-radius: 10px; border: 1px solid #ccc; font-size: 14px; }
+      button { background: #111; color: #fff; cursor: pointer; }
+      button:disabled { opacity: .6; cursor: not-allowed; }
+      .row { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+      .field { display: grid; gap: 8px; margin: 8px 0; }
+      .card { padding: var(--pad); border-radius: 12px; background: var(--bg); overflow: auto; }
+      .err  { background: #fee; color: #900; border: 1px solid #f6c; padding: var(--pad); border-radius: 10px; }
+      small { color: var(--muted); }
+      pre { white-space: pre-wrap; word-break: break-word; font-size: 12px; }
+      .toolbar a, .toolbar button { border: 1px solid #ddd; background: #fff; color: #111; }
+    </style>
+  </head>
+  <body>
+    <div id="root"></div>
+
+    <script type="text/babel">
+      const { useMemo, useState } = React;
+      const BACKEND_URL = "http://localhost:8000/api/scan";
+
+      function App() {
+        const [url, setUrl] = useState("");
+        const [format, setFormat] = useState("json");
+        const [status, setStatus] = useState("idle");
+        const [error, setError] = useState("");
+        const [jsonData, setJsonData] = useState(null);
+        const [csvText, setCsvText] = useState("");
+
+        const isUrlValid = useMemo(() => {
+          try {
+            const u = new URL(url);
+            return ["http:", "https:"].includes(u.protocol);
+          } catch { return false; }
+        }, [url]);
+
+        async function handleSubmit(e) {
+          e.preventDefault();
+          if (!isUrlValid) { setStatus("error"); setError("Please enter a valid http(s) URL."); return; }
+          setStatus("loading"); setError(""); setJsonData(null); setCsvText("");
+
+          try {
+            const res = await fetch(BACKEND_URL, {
+              method: "POST",
+              headers: {
+                "Content-Type": "application/json",
+                "Accept": format === "json" ? "application/json" : "text/csv"
+              },
+              body: JSON.stringify({ url, format, skip_precheck: true })
+            });
+            if (!res.ok) {
+              const txt = await res.text();
+              throw new Error(txt || `Request failed (${res.status})`);
+            }
+            const ct = res.headers.get("content-type") || "";
+            if (ct.includes("application/json")) {
+              setJsonData(await res.json());
+            } else {
+              const txt = await res.text();
+              try { setJsonData(JSON.parse(txt)); } catch { setCsvText(txt); }
+            }
+            setStatus("done");
+          } catch (err) {
+            setStatus("error");
+            setError(err?.message || "Unknown error");
+          }
+        }
+
+        function downloadBlob(text, filename, type) {
+          const blob = new Blob([text], { type });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement("a");
+          a.href = url; a.download = filename; document.body.appendChild(a);
+          a.click(); a.remove(); URL.revokeObjectURL(url);
+        }
+
+        return (
+          <div>
+            <h1 style={{marginBottom: 6}}>Link → Process → Result</h1>
+            <p style={{color:"#555", marginTop: 0}}>Paste a URL, choose output format, and hit Process.</p>
+
+            <form onSubmit={handleSubmit} className="field">
+              <label className="field">
+                <span>Link to process</span>
+                <input
+                  type="url"
+                  placeholder="https://www.sec.gov/..."
+                  value={url}
+                  onChange={(e) => setUrl(e.target.value)}
+                  required
+                  style={{ borderColor: url && !isUrlValid ? "#f99" : "#ccc" }}
+                />
+                {url && !isUrlValid && <small>Example: https://example.com/doc.html</small>}
+              </label>
+
+              <div className="row">
+                <label><input type="radio" name="fmt" checked={format==="json"} onChange={()=>setFormat("json")} /> JSON</label>
+                <label><input type="radio" name="fmt" checked={format==="csv"}  onChange={()=>setFormat("csv")}  /> CSV</label>
+              </div>
+
+              <div className="row">
+                <button type="submit" disabled={!isUrlValid || status==="loading"}>
+                  {status === "loading" ? "Processing…" : "Process"}
+                </button>
+                <small>Backend: <code>{BACKEND_URL}</code></small>
+              </div>
+
+              {status === "error" && <div className="err">{error}</div>}
+            </form>
+
+            {status === "done" && (
+              <div style={{marginTop: 18, display: "grid", gap: 12}}>
+                {jsonData && (
+                  <div>
+                    <div className="toolbar row">
+                      <button onClick={() => downloadBlob(JSON.stringify(jsonData, null, 2), "result.json", "application/json")}>
+                        Download JSON
+                      </button>
+                      <button onClick={() => navigator.clipboard.writeText(JSON.stringify(jsonData, null, 2))}>
+                        Copy JSON
+                      </button>
+                    </div>
+                    <div className="card"><pre>{JSON.stringify(jsonData, null, 2)}</pre></div>
+                  </div>
+                )}
+
+                {csvText && (
+                  <div>
+                    <div className="toolbar row">
+                      <button onClick={() => downloadBlob(csvText, "result.csv", "text/csv;charset=utf-8")}>
+                        Download CSV
+                      </button>
+                      <button onClick={() => navigator.clipboard.writeText(csvText)}>
+                        Copy CSV
+                      </button>
+                    </div>
+                    <div className="card"><pre>{csvText}</pre></div>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        );
+      }
+
+      const root = ReactDOM.createRoot(document.getElementById("root"));
+      root.render(<App />);
+    </script>
+  </body>
+</html>
