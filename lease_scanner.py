@@ -306,10 +306,7 @@ def call_model_reduce(link: str, partial_rows: List[Dict[str, Any]], model: str)
         messages=messages, # type: ignore
     )
     return json.loads(resp.choices[0].message.content) # type: ignore
-
-# =========================
-# Row helpers
-# =========================
+    
 def is_iffy(row: Dict[str, Any]) -> bool:
     if row.get("status") != "ok":
         return False
